@@ -1,10 +1,11 @@
 import argparse
 from pathlib import Path
 from typing import List
-from .ollama_client import classify_email
+from .ollama_client import classify_email, extract_application_details, get_embedding
 from . import gmail_fetcher
 from . import db
-
+from . import linker
+import json
 
 
 def read_emails_from_file(path: Path) -> List[str]:
@@ -23,11 +24,50 @@ def store_classification(session, raw_text: str, label: str):
 
     # If this is a new application receipt, create a placeholder application record
     if label == "application_received":
-        app = db.Application(company_name=None, job_title=None, status="application_received")
+        # Task 2: Extract entity
+        details = extract_application_details(raw_text)
+        company = details.get("company_name")
+        job = details.get("job_title")
+
+        app = db.Application(
+            company_name=company,
+            job_title=job,
+            status="application_received"
+        )
+
+        # Calculate embedding for Company + Job Title
+        if company or job:
+            # Use company and job title for embedding as per plan
+            embed_text = f"{company or ''} {job or ''}".strip()
+            if not embed_text:
+                # Fallback to raw text truncated? No, let's keep it None if extraction failed
+                # Actually, maybe use subject line if extraction fails?
+                # For now, let's just try to embed what we have
+                pass
+
+            if embed_text:
+                emb = get_embedding(embed_text)
+                if emb:
+                    # Store as JSON encoded bytes
+                    app.embedding = json.dumps(emb).encode('utf-8')
+
         session.add(app)
         session.flush()
         # link email log to application
         elog.application_id = app.id
+
+    else:
+        # Task 3: Linker - Try to find related application
+        # Only if it's a relevant category (e.g. interview, rejection, offer)
+        if label not in ["other", "advertisement_or_newsletter", "model error", "not_relevant"]:
+            related_app = linker.find_related_application(session, raw_text)
+            if related_app:
+                elog.application_id = related_app.id
+                print(f" -> Linked to Application ID {related_app.id} ({related_app.company_name})")
+
+                # Update status if needed (optional enhancement)
+                # if label == 'rejection': related_app.status = 'rejected'
+                # etc.
 
     session.commit()
 

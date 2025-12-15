@@ -212,3 +212,63 @@ def classify_email(email_text: str, model: str = "qwen3:8b", host: str = "http:/
         return "model error"
 
     return label
+
+
+def extract_application_details(email_text: str, model: str = "qwen3:8b", host: str = "http://localhost:11434", timeout: int = 90) -> dict:
+    """Extract company_name, job_title, and platform from the email text.
+
+    Returns a dictionary with keys: company_name, job_title, platform.
+    """
+    prompt = (
+        "You are an intelligent assistant extracting job application details from emails.\n"
+        "Extract the following fields:\n"
+        "- company_name\n"
+        "- job_title\n"
+        "- platform (e.g., LinkedIn, Indeed, etc. if mentioned)\n\n"
+        "Return the result as a valid JSON object. If a field is not found, use null.\n"
+        "Do not output any text other than the JSON.\n\n"
+        "EMAIL:\n" + email_text + "\n\n"
+        "OUTPUT JSON:"
+    )
+
+    try:
+        response_text = _call_ollama(prompt, model=model, host=host, timeout=timeout)
+    except Exception as e:
+        print(f"Extraction error: {e}")
+        return {}
+
+    # Cleanup markdown code blocks if present
+    response_text = re.sub(r"```json\s*", "", response_text)
+    response_text = re.sub(r"```\s*$", "", response_text)
+    response_text = response_text.strip()
+
+    try:
+        data = json.loads(response_text)
+        if isinstance(data, dict):
+            return {
+                "company_name": data.get("company_name"),
+                "job_title": data.get("job_title"),
+                "platform": data.get("platform"),
+            }
+    except json.JSONDecodeError:
+        print(f"JSON Decode Error for extraction. Response: {response_text}")
+
+    return {}
+
+
+def get_embedding(text: str, model: str = "bge-m3", host: str = "http://localhost:11434") -> Optional[list]:
+    """Get the vector embedding for the given text using Ollama."""
+    url = host.rstrip("/") + "/api/embeddings"
+    payload = {
+        "model": model,
+        "prompt": text,
+    }
+
+    try:
+        resp = requests.post(url, json=payload, timeout=30)
+        resp.raise_for_status()
+        j = resp.json()
+        return j.get("embedding")
+    except Exception as e:
+        print(f"Embedding error: {e}")
+        return None
